@@ -23,6 +23,27 @@ DEFAULT_PREPROCESS_ID = "msclap2023-mono44100-center7-repeat-short-no-peak-v1"
 VECTOR_CACHE_POINTER = Path(__file__).resolve().parent / "cache/vector_cache_current.json"
 
 
+def block_offsets(frames, width, blocks):
+    """Center each window at the midpoint of its equal-duration block."""
+    return np.clip(((np.arange(blocks) + .5) * frames / blocks
+                    - width / 2).astype(int), 0, max(0, frames - width))
+
+
+def adaptive_pool(chunks, support, threshold=.85):
+    """Pool contiguous similar time bins, weighted by duration and coherence."""
+    support = np.asarray(support)
+    boundaries = np.flatnonzero(np.sum(chunks[:-1] * chunks[1:], axis=1) < threshold) + 1
+    groups = np.split(np.arange(len(chunks)), boundaries)
+    weights = np.array([np.sqrt(len(g)) * np.linalg.norm(chunks[g].mean(axis=0))
+                        for g in groups])
+    weights /= weights.sum()
+    sections = [{"start_fraction": g[0].item() / len(chunks),
+                 "end_fraction": (g[-1].item() + 1) / len(chunks),
+                 "weight": w, "support": float(np.mean(support[g]))}
+                for g, w in zip(groups, weights)]
+    return sum(s["weight"] * s["support"] for s in sections), sections
+
+
 def _current_cache_settings():
     try:
         return json.loads(VECTOR_CACHE_POINTER.read_text(encoding="utf-8"))
@@ -104,7 +125,9 @@ class AudioEmbedder:
         self.model.to(self.device).eval()
         self.torch = torch
 
-    def embed_file(self, path):
+    def embed_file(self, path, blocks=1):
+        if blocks < 1:
+            raise ValueError("blocks must be positive")
         import librosa
         transcode_bitrate = (os.environ.get("MSCLAP_TRANSCODE_BITRATE") or
                              _current_cache_settings().get("transcode_bitrate_kbps"))
@@ -117,10 +140,10 @@ class AudioEmbedder:
                     "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame",
                     "-b:a", f"{transcode_bitrate}k", str(transcoded)],
                     check=True, capture_output=True)
-                return self._embed_file_decoded(transcoded, librosa)
-        return self._embed_file_decoded(path, librosa)
+                return self._embed_file_decoded(transcoded, librosa, blocks)
+        return self._embed_file_decoded(path, librosa, blocks)
 
-    def _embed_file_decoded(self, path, librosa):
+    def _embed_file_decoded(self, path, librosa, blocks=1):
         # Keep full-file decoding identical to the archived encoder before slicing.
         wave, _ = librosa.load(str(path), sr=44100, mono=True)
         if wave.size < 1 or not np.isfinite(wave).all():
@@ -129,6 +152,15 @@ class AudioEmbedder:
         if len(wave) < size:
             wave = np.tile(wave, int(np.ceil(size / len(wave))))
         start = (len(wave) - size) // 2
+        if blocks > 1:
+            starts = block_offsets(len(wave), size, blocks)
+            encoded = []
+            with self.torch.inference_mode():
+                for i in range(0, blocks, 2):
+                    batch = np.stack([wave[s:s + size] for s in starts[i:i + 2]])
+                    vectors, _ = self.model(self.torch.from_numpy(batch).to(self.device))
+                    encoded.extend(vectors.float().cpu().numpy())
+            return unit_rows(np.stack(encoded))
         tensor = self.torch.from_numpy(wave[start:start + size].copy()).to(self.device)
         with self.torch.inference_mode():
             vector, _ = self.model(tensor[None])

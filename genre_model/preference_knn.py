@@ -259,7 +259,7 @@ def percentile(raw, reference):
 def train(args):
     rows = read_json(args.labels)
     validate_labels(rows)
-    liked_source = ROOT / "ncm-playback-dl/tmp/liked-files.txt"
+    liked_source = getattr(args, "liked_files", ROOT / "ncm-playback-dl/tmp/liked-files.txt")
     liked_names = {Path(line.strip().strip('"')).name
                    for line in liked_source.read_text(encoding="utf-8-sig").splitlines()
                    if line.strip()}
@@ -330,14 +330,16 @@ def train(args):
               "score_formula": "raw=log(mean_j(w_j * exp((similarity_j-1)/tau))), j in k nearest favorites",
               "metadata_tag_weights": TAG_WEIGHTS, "metadata_numeric_weights": NUMERIC_WEIGHTS,
               "labels_path": str(args.labels.resolve()), "signals_path": str(args.signals.resolve()),
-              "labels_sha256": sha256(args.labels), "liked_files_sha256": sha256(liked_source),
+              "labels_sha256": sha256(args.labels), "liked_files_path": str(liked_source.resolve()),
+              "liked_files_sha256": sha256(liked_source),
               "signals_sha256": sha256(args.signals),
               "cache_sha256": sha256(args.cache), "trained_songs": len(selected),
               "created_at": datetime.now().astimezone().isoformat()}
     write_json(out / "config.json", config)
     report = make_report(config, audit, metrics, out)
     (out / "REPORT.md").write_text(report, encoding="utf-8")
-    write_json(DEFAULT_MODELS / "latest.json", {"model_dir": str(out.resolve())})
+    if not getattr(args, "keep_latest", False):
+        write_json(DEFAULT_MODELS / "latest.json", {"model_dir": str(out.resolve())})
     print(f"Saved model and independent evaluation: {out}", flush=True)
 
 
@@ -454,6 +456,27 @@ def predict(args):
         raise FileNotFoundError(audio_path)
     name = audio_path.name
     known = model.by_name.get(name) if audio_path.parent == args.root.resolve() else None
+    if args.chunk_weighted or args.adaptive_chunks:
+        if args.metadata:
+            raise ValueError("Chunk scoring uses the audio-only protocol")
+        blocks = AudioEmbedder().embed_file(audio_path, blocks=15 if args.adaptive_chunks else 5)
+        parts = [model.predict_vector(v, filename=name if known is not None else None)
+                 for v in blocks]
+        support = [p["raw_support"] for p in parts]
+        result = {"file": str(audio_path), "query_features": "audio_only",
+                  "block_support": support,
+                  "nearest_per_block": [p["neighbors"][:args.explain] for p in parts]}
+        if args.adaptive_chunks:
+            from msclap_audio import adaptive_pool
+            result["weighted_support"], result["sections"] = adaptive_pool(blocks, support)
+        else:
+            result["weights"] = [3, 4, 2, 1, 1]
+            result["weighted_support"] = float(np.average(support, weights=result["weights"]))
+        if args.output:
+            write_json(args.output, result)
+        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else
+              f"{name}\n分段加权近邻支持度：{result['weighted_support']:.5f}")
+        return
     cached_index = known if known is not None else None
     if cached_index is not None:
         vector = model.vectors[cached_index]
@@ -486,6 +509,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     tr = commands.add_parser("train", help="Fit and evaluate a positive-only weighted KNN")
     tr.add_argument("--labels", type=Path, default=DEFAULT_LABELS)
+    tr.add_argument("--liked-files", type=Path, default=ROOT / "ncm-playback-dl/tmp/liked-files.txt")
+    tr.add_argument("--keep-latest", action="store_true", help="Save a snapshot without promoting it")
     tr.add_argument("--signals", type=Path, default=DEFAULT_SIGNALS)
     tr.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     tr.add_argument("--root", type=Path, default=ROOT)
@@ -497,6 +522,11 @@ def main():
     pr.add_argument("--root", type=Path, default=ROOT)
     pr.add_argument("--metadata", help="JSON object or @path/to/metadata.json")
     pr.add_argument("--audio-only", action="store_true")
+    modes = pr.add_mutually_exclusive_group()
+    modes.add_argument("--adaptive-chunks", action="store_true",
+                       help="Experimental pooling of adjacent acoustically similar windows")
+    modes.add_argument("--chunk-weighted", action="store_true",
+                    help="Rank by audio-only five-window weighted KNN support")
     pr.add_argument("--json", action="store_true")
     pr.add_argument("--explain", type=int, default=5)
     pr.add_argument("--output", type=Path)
