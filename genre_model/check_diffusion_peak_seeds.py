@@ -41,9 +41,18 @@ def main():
         print("margin threshold", median, "stable / stratum",stable[mask].sum(),mask.sum())
     if transfer:
         order = np.argsort(-scores[2026], axis=1, kind="stable")
+        windows = x.reshape(len(names), 15, 1024)
+        ids = np.arange(len(names))
+        pair_cos = (windows[ids,order[:,0]] * windows[ids,order[:,1]]).sum(axis=1)
+        similar = pair_cos >= 0.98207708  # 95th percentile in the 3,266-track cosine audit
+        removed = (margin<=median) & similar
+        print("ambiguous top-two cosine q25/median/q75", np.quantile(pair_cos[margin<=median],[.25,.5,.75]),
+              "high cosine pairs", removed.sum(), "adjacent among those",
+              (removed & (np.abs(order[:,0]-order[:,1])==1)).sum())
         totals = {}
         for name, give_two in (("one", np.zeros(len(names), dtype=bool)),
-                               ("adaptive", margin<=median), ("two", np.ones(len(names), dtype=bool))):
+                               ("adaptive", margin<=median), ("filtered", (margin<=median) & ~similar),
+                               ("two", np.ones(len(names), dtype=bool))):
             covered = [(order[:,0]==peaks[seed]) | (give_two & (order[:,1]==peaks[seed])) for seed in (2027,2028)]
             totals[name] = int((covered[0]&covered[1]).sum())
             print(name, "mean list size", 1+give_two.mean(), "coverage counts", [c.sum() for c in covered],
