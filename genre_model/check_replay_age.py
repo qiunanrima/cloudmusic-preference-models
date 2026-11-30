@@ -8,6 +8,7 @@ from sklearn.metrics import roc_auc_score
 
 from export_128k_comparison import DIRS, OUT, ROOT, load
 from preference_knn import PreferenceModel
+from preference_data import artists
 
 
 def compare_increment(plays, age, extra, y, groups, label):
@@ -40,13 +41,15 @@ def compare_increment(plays, age, extra, y, groups, label):
     print("conditional on OOF predictions, delta rho interval", np.quantile(boot, [.025, .975]))
 
 
-def within_group_order(y, groups, methods):
+def within_group_order(y, groups, methods, credits=None):
     totals, pairs = [], []
     for group in np.unique(groups):
         ids = np.flatnonzero(groups == group)
         a, b = np.triu_indices(len(ids), 1)
         a, b = ids[a], ids[b]
         keep = y[a] != y[b]
+        if credits is not None:
+            keep &= np.array([bool(credits[i] & credits[j]) for i, j in zip(a, b)], dtype=bool)
         a, b = a[keep], b[keep]
         if len(a):
             direction = np.sign(y[a] - y[b])
@@ -165,6 +168,9 @@ def main():
         methods.append(("diffusion peak", diffusion[selected].max(axis=1)))
     if args.within_groups:
         within_group_order(y, g, methods)
+        credits = [artists(model.rows[model.by_name[files[i]]].get("歌手")) for i in selected]
+        print("direct shared credit only, missing credits", sum(not c for c in credits))
+        within_group_order(y, g, methods, credits)
     for key, v in methods:
         print(key, "rho, AUC", spearmanr(y, v).statistic, roc_auc_score(y > 0, v))
     cols = np.column_stack((y, plays, -age, rate))
