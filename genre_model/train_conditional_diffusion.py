@@ -147,16 +147,17 @@ def noise_schedule(steps, device):
     return torch.cumprod(1 - betas, dim=0)
 
 
-def losses(net, clean, timesteps, noise, alpha_bar, tags, numeric, mask):
+def losses(net, clean, timesteps, noise, alpha_bar, tags, numeric, mask, absolute=False):
     alpha = alpha_bar[timesteps][:, None]
     noisy = alpha.sqrt() * clean + (1 - alpha).sqrt() * noise
     prediction = net(noisy, timesteps, tags, numeric, mask)
-    return (prediction - noise).square().mean(dim=1)
+    error = prediction - noise
+    return (error.abs() if absolute else error.square()).mean(dim=1)
 
 
 @torch.no_grad()
 def score_vectors(net, vectors, alpha_bar, device, batch_size=256,
-                  timesteps=(5, 15, 30, 50), repeats=3, seed=2026):
+                  timesteps=(5, 15, 30, 50), repeats=3, seed=2026, absolute=False):
     """Unconditional score with shared noise across songs and paired models.
 
     Common random numbers keep the finite-sample score smooth in the input
@@ -180,7 +181,7 @@ def score_vectors(net, vectors, alpha_bar, device, batch_size=256,
                 numbers = torch.zeros((stop - start, len(NUMERIC_FIELDS)), device=device)
                 mask = torch.zeros_like(numbers)
                 result[start:stop] += losses(net, clean, t, eps, alpha_bar,
-                                              tags, numbers, mask).cpu().numpy()
+                                              tags, numbers, mask, absolute=absolute).cpu().numpy()
     return result / (len(timesteps) * repeats)
 
 
