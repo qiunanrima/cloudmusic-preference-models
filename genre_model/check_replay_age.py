@@ -47,6 +47,7 @@ def main():
     modes.add_argument("--first-listen", action="store_true", help="Compare both recorded time origins")
     modes.add_argument("--audio-increment", action="store_true", help="Compare grouped out-of-fold replay regressions")
     modes.add_argument("--weekly-membership", action="store_true", help="Compare October weekly leaderboard coverage")
+    modes.add_argument("--other-recordings", action="store_true", help="Repeat history-only baselines on other verified IDs")
     args = parser.parse_args()
     liked_id = args.playlist_id
     with np.load(OUT / "archive_windows_20261130.npz") as d:
@@ -57,6 +58,16 @@ def main():
     assert liked_id in {str(p["id"]) for p in signals["playlists"]}
     by_id = {str(s["id"]): s for s in signals["songs"]}
     model = PreferenceModel(DIRS["knn_preference"])
+    if args.other_recordings:
+        used = {model.behavior[model.by_name[f]]["signal_ids"][0] for f in files}
+        with np.load(OUT / "replay_delta_20261129.npz") as d:
+            all_files = d["files"]
+            ids = np.array([model.behavior[model.by_name[f]]["signal_ids"][0] for f in all_files])
+            unique, freq = np.unique(ids, return_counts=True)
+            keep = ~np.isin(ids, list(used)) & np.isin(ids, unique[freq == 1])
+            files, outcome, groups = (d[k][keep] for k in ("files", "delta", "groups"))
+            print("archive size, overlapping ID rows, ambiguous extra rows", len(ids),
+                  np.isin(ids, list(used)).sum(), (~np.isin(ids, list(used)) & ~keep).sum())
     selected, plays, age, first_before = [], [], [], []
     listen_age, day_gap, earlier = [], [], []
     for i, name in enumerate(files):
@@ -124,8 +135,10 @@ def main():
         return
     print("included/total, replayed, groups, first listen before add / known", len(y), len(files),
           (y > 0).sum(), len(np.unique(g)), sum(first_before), len(first_before))
-    for key, v in (("count", plays), ("recent add", -age), ("count per day", rate),
-                   ("diffusion peak", diffusion[selected].max(axis=1))):
+    methods = [("count", plays), ("recent add", -age), ("count per day", rate)]
+    if not args.other_recordings:
+        methods.append(("diffusion peak", diffusion[selected].max(axis=1)))
+    for key, v in methods:
         print(key, "rho, AUC", spearmanr(y, v).statistic, roc_auc_score(y > 0, v))
     cols = np.column_stack((y, plays, -age, rate))
     blocks = [np.flatnonzero(g == group) for group in np.unique(g)]
