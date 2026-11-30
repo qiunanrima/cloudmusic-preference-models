@@ -49,7 +49,12 @@ def freeze():
     print(len(songs), "candidates;", len(baseline), "baseline filenames;", hashlib.sha256(payload).hexdigest())
 
 
-def evaluate(snapshot, expected, added_times=None):
+def evaluate(snapshot, expected, added_times=None, snapshot_ms=None):
+    if snapshot_ms is not None:
+        if added_times is None:
+            raise ValueError("Snapshot time requires addition timestamps")
+        if type(snapshot_ms) is not int or not FREEZE_MS < snapshot_ms < 10**13:
+            raise ValueError("Snapshot time must follow publication and use epoch milliseconds")
     payload = LOCK.read_bytes()
     if hashlib.sha256(payload).hexdigest() != expected:
         raise ValueError("Frozen scores disagree with published checksum")
@@ -67,6 +72,8 @@ def evaluate(snapshot, expected, added_times=None):
                 unknown.add(name)
             elif type(stamp) is not int or not 10**12 <= stamp < 10**13:
                 raise ValueError(f"Expected epoch milliseconds for {name!r}")
+            elif snapshot_ms is not None and stamp > snapshot_ms:
+                raise ValueError(f"Addition timestamp after snapshot for {name!r}")
             elif stamp <= FREEZE_MS:
                 before.add(name)
         excluded = before | unknown
@@ -96,8 +103,9 @@ if __name__ == "__main__":
     compare.add_argument("snapshot", type=Path)
     compare.add_argument("expected_sha256")
     compare.add_argument("--added-times", type=Path, help="Verified filename to playlist addition time (epoch ms) JSON; omit only for a manually screened snapshot")
+    compare.add_argument("--snapshot-ms", type=int, help="Actual snapshot capture time (inclusive epoch ms), used with --added-times")
     args = parser.parse_args()
     if args.command == "freeze":
         freeze()
     else:
-        evaluate(args.snapshot, args.expected_sha256, args.added_times)
+        evaluate(args.snapshot, args.expected_sha256, args.added_times, args.snapshot_ms)
