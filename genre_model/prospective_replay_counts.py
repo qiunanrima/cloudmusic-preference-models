@@ -47,29 +47,50 @@ def freeze(playlist):
     print(len(rows), hashlib.sha256(payload).hexdigest())
 
 
-def evaluate(snapshot, digest):
+def evaluate(snapshot, digest, observed_since=None):
     raw = LOCK.read_bytes()
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("Frozen replay checksum mismatch")
     lock = json.loads(raw)
     later = load(snapshot)
-    if datetime.fromisoformat(later["updatedAt"]) <= datetime.fromisoformat(lock["start"]):
+    end = datetime.fromisoformat(later["updatedAt"])
+    start_time = datetime.fromisoformat(lock["start"])
+    if end <= start_time:
         raise ValueError("Expected later count snapshot")
+    if observed_since is not None and (observed_since.tzinfo is None or
+                                       not start_time < observed_since <= end):
+        raise ValueError("Observation cutoff must be zoned and inside the replay period")
     valid, outcomes = [], []
     missing = decreased = 0
+    stale = unknown_time = 0
     for sid, start, *other in lock["rows"]:
-        count = later["counts"].get(sid, {}).get("playCount")
+        record = later["counts"].get(sid, {})
+        count = record.get("playCount")
         if count is None:
             missing += 1
         elif type(count) is not int or count < 0:
             raise ValueError("Invalid play count")
-        elif count < start:
-            decreased += 1
         else:
-            valid.append([start, *other])
-            outcomes.append(count - start)
+            if observed_since is not None:
+                stamp = record.get("observedAt")
+                if stamp is None:
+                    unknown_time += 1
+                    continue
+                observed = datetime.fromisoformat(stamp)
+                if observed.tzinfo is None or observed > end:
+                    raise ValueError("Invalid row observation time")
+                if observed < observed_since:
+                    stale += 1
+                    continue
+            if count >= start:
+                valid.append([start, *other])
+                outcomes.append(count - start)
+                continue
+            decreased += 1
     y = np.array(outcomes)
     print("usable, missing, decreased, positive", len(y), missing, decreased, (y > 0).sum())
+    if observed_since is not None:
+        print("stale, unknown observation time", stale, unknown_time)
     for i, method in enumerate(lock["methods"]):
         s = np.array([r[i] for r in valid])
         rho = spearmanr(y, s).statistic if len(np.unique(y)) > 1 and len(np.unique(s)) > 1 else None
@@ -84,8 +105,10 @@ if __name__ == "__main__":
     ev = subs.add_parser("evaluate")
     ev.add_argument("snapshot", type=Path)
     ev.add_argument("digest")
+    ev.add_argument("--observed-since", type=datetime.fromisoformat,
+                    help="Inclusive minimum per-row collection time with UTC offset")
     args = parser.parse_args()
     if args.command == "freeze":
         freeze(args.playlist)
     else:
-        evaluate(args.snapshot, args.digest)
+        evaluate(args.snapshot, args.digest, args.observed_since)
