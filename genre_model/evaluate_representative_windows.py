@@ -10,6 +10,14 @@ from cache_liked_windows import CACHE
 from export_128k_comparison import OUT, readrows
 
 
+def similarity_weights(x):
+    unit = x / np.linalg.norm(x, axis=2, keepdims=True)
+    sim = unit @ unit.transpose(0, 2, 1)
+    rep = (sim.sum(axis=2) - sim.diagonal(axis1=1, axis2=2)) / (x.shape[1]-1)
+    w = np.exp((rep - rep.max(axis=1, keepdims=True)) / 0.1)
+    return w / w.sum(axis=1, keepdims=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--full", action="store_true")
@@ -30,11 +38,7 @@ def main():
             else:
                 batch.append(np.load(CACHE.parent / "outside_windows_20261130" / (name + ".npy")))
         x = np.stack(batch)
-        unit = x / np.linalg.norm(x, axis=2, keepdims=True)
-        sim = unit @ unit.transpose(0, 2, 1)
-        rep = (sim.sum(axis=2) - sim.diagonal(axis1=1, axis2=2)) / (x.shape[1]-1)
-        w = np.exp((rep - rep.max(axis=1, keepdims=True)) / 0.1)
-        weights.append(w / w.sum(axis=1, keepdims=True))
+        weights.append(similarity_weights(x))
         scores.append(compute(np.concatenate(batch)).reshape(len(batch), -1))
     w, s = np.concatenate(weights), np.concatenate(scores)
     base = s.mean(axis=1)
