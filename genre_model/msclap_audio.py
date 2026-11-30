@@ -125,9 +125,15 @@ class AudioEmbedder:
         self.model.to(self.device).eval()
         self.torch = torch
 
-    def embed_file(self, path, blocks=1, *, return_offsets=False):
+    def embed_file(self, path, blocks=1, *, return_offsets=False, block_indices=None):
         if blocks < 1:
             raise ValueError("blocks must be positive")
+        if block_indices is not None:
+            block_indices = np.asarray(block_indices)
+            if (blocks < 2 or block_indices.ndim != 1 or not block_indices.size
+                    or block_indices.dtype.kind not in "iu"
+                    or np.any(block_indices < 0) or np.any(block_indices >= blocks)):
+                raise ValueError("Expected valid indices into a multi-window grid")
         import librosa
         transcode_bitrate = (os.environ.get("MSCLAP_TRANSCODE_BITRATE") or
                              _current_cache_settings().get("transcode_bitrate_kbps"))
@@ -140,10 +146,10 @@ class AudioEmbedder:
                     "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame",
                     "-b:a", f"{transcode_bitrate}k", str(transcoded)],
                     check=True, capture_output=True)
-                return self._embed_file_decoded(transcoded, librosa, blocks, return_offsets)
-        return self._embed_file_decoded(path, librosa, blocks, return_offsets)
+                return self._embed_file_decoded(transcoded, librosa, blocks, return_offsets, block_indices)
+        return self._embed_file_decoded(path, librosa, blocks, return_offsets, block_indices)
 
-    def _embed_file_decoded(self, path, librosa, blocks=1, return_offsets=False):
+    def _embed_file_decoded(self, path, librosa, blocks=1, return_offsets=False, block_indices=None):
         # Keep full-file decoding identical to the archived encoder before slicing.
         wave, _ = librosa.load(str(path), sr=44100, mono=True)
         if wave.size < 1 or not np.isfinite(wave).all():
@@ -155,9 +161,11 @@ class AudioEmbedder:
         start = (len(wave) - size) // 2
         if blocks > 1:
             starts = block_offsets(len(wave), size, blocks)
+            if block_indices is not None:
+                starts = starts[block_indices]
             encoded = []
             with self.torch.inference_mode():
-                for i in range(0, blocks, 2):
+                for i in range(0, len(starts), 2):
                     batch = np.stack([wave[s:s + size] for s in starts[i:i + 2]])
                     vectors, _ = self.model(self.torch.from_numpy(batch).to(self.device))
                     encoded.extend(vectors.float().cpu().numpy())
