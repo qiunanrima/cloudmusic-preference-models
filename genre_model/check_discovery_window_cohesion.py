@@ -7,12 +7,8 @@ from cache_liked_windows import CACHE
 from export_128k_comparison import OUT
 
 
-def main():
-    with np.load(OUT / "outside_ar_diffusion_full_20261130.npz") as archive:
-        names, y, diffusion, ar = [archive[k] for k in ("files", "new_like", "diffusion", "ar")]
-    pair = np.triu_indices(15, 1)
-    similarities = []
-    for name, liked in zip(names, y):
+def outside_windows(names, labels):
+    for name, liked in zip(names, labels, strict=True):
         if liked:
             with np.load(CACHE / (name + ".npz")) as data:
                 x = data["windows"]
@@ -20,7 +16,14 @@ def main():
             x = np.load(CACHE.parent / "outside_windows_20261130" / (name + ".npy"))
         assert x.shape == (15, 1024)
         np.testing.assert_allclose(np.linalg.norm(x, axis=1), 1, atol=1e-5)
-        similarities.append((x @ x.T)[pair])
+        yield x
+
+
+def main():
+    with np.load(OUT / "outside_ar_diffusion_full_20261130.npz") as archive:
+        names, y, diffusion, ar = [archive[k] for k in ("files", "new_like", "diffusion", "ar")]
+    pair = np.triu_indices(15, 1)
+    similarities = [(x @ x.T)[pair] for x in outside_windows(names, y)]
     pairs = np.stack(similarities)
     cohesion = pairs.mean(axis=1)
     high = cohesion >= np.median(cohesion)
