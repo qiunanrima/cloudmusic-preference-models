@@ -80,20 +80,14 @@ def log_evidence(path):
     return records
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root",type=Path)
-    parser.add_argument("dbdir",type=Path)
-    parser.add_argument("playlist_id")
-    args = parser.parse_args()
-    root = args.root.resolve()
+def audited_mapping(root, dbdir, playlist_id):
     temp = root/"ncm-playback-dl/tmp"
     snapshot = load(temp/"signals_20261129.json")
-    target = {row["id"] for row in snapshot["songs"] if args.playlist_id in row["playlists"]}
+    target = {row["id"] for row in snapshot["songs"] if playlist_id in row["playlists"]}
     assert target == set((temp/"liked_ids_20261129.txt").read_text(encoding="utf-8-sig").split())
     frozen = load(root/"genre_model/outputs/prospective_outside_20261130.json")
     baseline, candidates = set(frozen["baseline"]), {row[0] for row in frozen["songs"]}
-    evidence = db_evidence(root,args.dbdir.resolve())
+    evidence = db_evidence(root,dbdir)
     tags, counts = tag_evidence(root)
     print("tags",dict(counts),"explicit associations",len(tags),"database associations",len(evidence))
     evidence.extend(tags)
@@ -118,6 +112,16 @@ def main():
     print("historical-only mapping / newly covered / prior retained",len(prior-mapped),len(mapped-prior),len(prior&mapped))
     for key,names in (("baseline",baseline),("candidates",candidates)):
         print(key,"any stable ID",len(names & set(mapping.values())),"target ID",sum(mapping[i] in names for i in mapped))
+    return mapping, target
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root",type=Path)
+    parser.add_argument("dbdir",type=Path)
+    parser.add_argument("playlist_id")
+    args = parser.parse_args()
+    audited_mapping(args.root.resolve(),args.dbdir.resolve(),args.playlist_id)
 
 
 if __name__ == "__main__":
