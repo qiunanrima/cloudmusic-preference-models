@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from benchmark_window_rerank import scorer
-from evaluate_chroma_boundaries import profile
+from evaluate_chroma_boundaries import spectral_representatives
 from msclap_audio import AudioEmbedder
 
 
@@ -23,9 +23,7 @@ def main(paths):
                 start = perf_counter()
                 idx = None
                 if mode == "spectral":
-                    features = profile(path)
-                    idx = [i + (f @ f.T).sum(axis=0).argmax()
-                           for i, f in zip((0, 5, 10), np.split(features, 3))]
+                    idx = spectral_representatives(path)
                 elif mode == "fixed":
                     idx = [2, 7, 12]
                 x, offsets, _ = encoder.embed_file(path, blocks=15, block_indices=idx, return_offsets=True)
