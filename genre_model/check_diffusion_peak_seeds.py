@@ -1,4 +1,5 @@
 """Test sensitivity of each track's top-scored window to diffusion sampling noise."""
+import argparse
 from itertools import combinations
 
 import numpy as np
@@ -11,8 +12,14 @@ from export_128k_comparison import OUT
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--transfer", action="store_true", help="Validate a one-or-two window shortlist on other files")
+    transfer = parser.parse_args().transfer
     with np.load(OUT / "outside_ar_diffusion_full_20261130.npz") as data:
         selected = np.random.default_rng(731).choice(len(data["files"]), 256, replace=False)
+        if transfer:
+            remaining = np.setdiff1d(np.arange(len(data["files"])), selected)
+            selected = np.random.default_rng(732).choice(remaining, 256, replace=False)
         names, archived = data["files"][selected], data["diffusion"][selected]
     rows = list(matched_windows(names))
     np.testing.assert_array_equal([i for i, _ in rows], np.arange(len(names)))
@@ -29,9 +36,16 @@ def main():
         print(a,b,"identical", (peaks[a]==peaks[b]).sum(), "median rho",np.median(rho))
     ordered = np.sort(scores[2026],axis=1)
     margin = ordered[:,-1]-ordered[:,-2]
-    median = np.median(margin)
+    median = 0.005161606706678867 if transfer else np.median(margin)
     for mask in (margin<=median, margin>median):
-        print("archived margin median", median, "stable / stratum",stable[mask].sum(),mask.sum())
+        print("margin threshold", median, "stable / stratum",stable[mask].sum(),mask.sum())
+    if transfer:
+        order = np.argsort(-scores[2026], axis=1, kind="stable")
+        for name, give_two in (("one", np.zeros(len(names), dtype=bool)),
+                               ("adaptive", margin<=median), ("two", np.ones(len(names), dtype=bool))):
+            covered = [(order[:,0]==peaks[seed]) | (give_two & (order[:,1]==peaks[seed])) for seed in (2027,2028)]
+            print(name, "mean list size", 1+give_two.mean(), "coverage counts", [c.sum() for c in covered],
+                  "both", (covered[0]&covered[1]).sum())
 
 
 if __name__ == "__main__":
