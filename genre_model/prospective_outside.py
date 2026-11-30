@@ -76,11 +76,16 @@ def evaluate(snapshot, expected, added_times=None):
     y = np.array([n in additions for n in names])
     eligible = np.array([n not in excluded for n in names])
     print(f"Verified new filenames: {len(additions)}, in frozen candidates: {y.sum()}, outside: {len(additions)-y.sum()}")
+    top50_hits = {}
     for j,method in enumerate(data["methods"], 1):
         v = np.array([r[j] for r in data["songs"]])
         order = np.lexsort((names, -v))
+        top50_hits[method] = additions.intersection(names[order[:50]])
         auc = f"{roc_auc_score(y[eligible],v[eligible]):.4f}" if y[eligible].any() and (~y[eligible]).any() else "undefined"
         print(method, "AUC", auc, "hits@10/50/100", [int(y[order[:k]].sum()) for k in (10,50,100)])
+    single, four = top50_hits["single_center"], top50_hits["four_center"]
+    print(f"Diffusion hits@50 shared: {len(single & four)}, single-only: {len(single - four)}, "
+          f"four-only: {len(four - single)}, single minus four: {len(single) - len(four):+d}")
 
 
 if __name__ == "__main__":
