@@ -125,7 +125,7 @@ class AudioEmbedder:
         self.model.to(self.device).eval()
         self.torch = torch
 
-    def embed_file(self, path, blocks=1):
+    def embed_file(self, path, blocks=1, *, return_offsets=False):
         if blocks < 1:
             raise ValueError("blocks must be positive")
         import librosa
@@ -140,15 +140,16 @@ class AudioEmbedder:
                     "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame",
                     "-b:a", f"{transcode_bitrate}k", str(transcoded)],
                     check=True, capture_output=True)
-                return self._embed_file_decoded(transcoded, librosa, blocks)
-        return self._embed_file_decoded(path, librosa, blocks)
+                return self._embed_file_decoded(transcoded, librosa, blocks, return_offsets)
+        return self._embed_file_decoded(path, librosa, blocks, return_offsets)
 
-    def _embed_file_decoded(self, path, librosa, blocks=1):
+    def _embed_file_decoded(self, path, librosa, blocks=1, return_offsets=False):
         # Keep full-file decoding identical to the archived encoder before slicing.
         wave, _ = librosa.load(str(path), sr=44100, mono=True)
         if wave.size < 1 or not np.isfinite(wave).all():
             raise ValueError(f"Invalid audio: {path}")
         size = 7 * 44100
+        source_frames = len(wave)
         if len(wave) < size:
             wave = np.tile(wave, int(np.ceil(size / len(wave))))
         start = (len(wave) - size) // 2
@@ -160,11 +161,13 @@ class AudioEmbedder:
                     batch = np.stack([wave[s:s + size] for s in starts[i:i + 2]])
                     vectors, _ = self.model(self.torch.from_numpy(batch).to(self.device))
                     encoded.extend(vectors.float().cpu().numpy())
-            return unit_rows(np.stack(encoded))
+            vectors = unit_rows(np.stack(encoded))
+            return (vectors, starts, source_frames) if return_offsets else vectors
         tensor = self.torch.from_numpy(wave[start:start + size].copy()).to(self.device)
         with self.torch.inference_mode():
             vector, _ = self.model(tensor[None])
-        return unit_rows(vector.float().cpu().numpy())[0]
+        vector = unit_rows(vector.float().cpu().numpy())[0]
+        return (vector, np.array([start]), source_frames) if return_offsets else vector
 
     def embed_files(self, paths, batch_size=4, preprocessed=False):
         """Decode files serially, then run small GPU batches for faster ranking."""
