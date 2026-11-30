@@ -10,10 +10,42 @@ from export_128k_comparison import DIRS, OUT, ROOT, load
 from preference_knn import PreferenceModel
 
 
+def compare_audio_increment(plays, age, peak, y, groups):
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import GroupKFold
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    history = np.column_stack((np.log1p(plays), np.log(age)))
+    features = (history, np.column_stack((history, peak)))
+    predicted = np.full((len(y), 2), np.nan)
+    for train, test in GroupKFold(5).split(history, groups=groups):
+        assert set(groups[train]).isdisjoint(groups[test])
+        for j, x in enumerate(features):
+            model = make_pipeline(StandardScaler(), Ridge(alpha=1.0))
+            model.fit(x[train], np.log1p(y[train]))
+            predicted[test, j] = model.predict(x[test])
+    assert np.isfinite(predicted).all()
+    for key, values in zip(("behavior", "behavior+peak"), predicted.T):
+        print(key, "rho/AUC/log MAE", spearmanr(y, values).statistic,
+              roc_auc_score(y > 0, values), np.abs(np.log1p(y) - values).mean())
+    blocks = [np.flatnonzero(groups == g) for g in np.unique(groups)]
+    cols = np.column_stack((y, predicted))
+    rng = np.random.default_rng(731)
+    boot = []
+    for _ in range(2000):
+        ids = np.concatenate([blocks[j] for j in rng.integers(len(blocks), size=len(blocks))])
+        corr = np.corrcoef(rankdata(cols[ids], axis=0).T)[0]
+        boot.append(corr[2] - corr[1])
+    print("conditional on OOF predictions, delta rho interval", np.quantile(boot, [.025, .975]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("playlist_id", help="Verified ID of the account owner's favorites playlist")
-    parser.add_argument("--first-listen", action="store_true", help="Compare both recorded time origins")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--first-listen", action="store_true", help="Compare both recorded time origins")
+    modes.add_argument("--audio-increment", action="store_true", help="Compare grouped out-of-fold replay regressions")
     args = parser.parse_args()
     liked_id = args.playlist_id
     with np.load(OUT / "archive_windows_20261130.npz") as d:
@@ -48,6 +80,9 @@ def main():
             first_before.append(first < added)
     y, g = outcome[selected], groups[selected]
     age, plays = np.array(age), np.array(plays)
+    if args.audio_increment:
+        compare_audio_increment(plays, age, diffusion[selected].max(axis=1), y, g)
+        return
     rate = plays / age
     if args.first_listen:
         listen_age, day_gap = np.array(listen_age), np.array(day_gap)
