@@ -8,7 +8,7 @@ from export_128k_comparison import OUT, readrows
 from prospective_outside import LOCK, METHODS
 
 
-def main():
+def discovery_scores():
     rows = readrows(OUT / "outside_likes_full_20261130.csv")
     names = np.array([r["file"] for r in rows])
     y = np.array([r["new_like"] == "True" for r in rows])
@@ -25,13 +25,20 @@ def main():
     unseen = unseen[np.argsort(names[unseen])]
     np.testing.assert_array_equal(names[unseen], [r[0] for r in locked["songs"]])
     assert tuple(locked["methods"]) == METHODS
+    scores = (four, single, weighted)
+    for j, score in enumerate(scores, 1):
+        np.testing.assert_array_equal(score[unseen], [r[j] for r in locked["songs"]])
+    return names, y, scores
+
+
+def main():
+    names, y, scores = discovery_scores()
     n, m = len(y), int(y.sum())
     null = hypergeom(n, m, 50)
     harmonic = np.sum(1 / np.arange(1, n + 1))
     random_ap = (harmonic + (m - 1) * (n - harmonic) / (n - 1)) / n
     print("random mean hits, P(at least one), mean AP", null.mean(), null.sf(0), random_ap)
-    for j, (method, score) in enumerate(zip(METHODS, (four, single, weighted)), 1):
-        np.testing.assert_array_equal(score[unseen], [r[j] for r in locked["songs"]])
+    for method, score in zip(METHODS, scores):
         order = np.lexsort((names, -score))
         ranks = 1 + np.flatnonzero(y[order])
         hits = (ranks <= 50).sum()
