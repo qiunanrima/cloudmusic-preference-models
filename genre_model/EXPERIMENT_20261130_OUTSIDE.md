@@ -17,12 +17,15 @@
 
 ## 复跑
 
+另以 0.85 为相邻窗口余弦阈值合并时间格，按格数平方根乘段内一致度分配权重。75 首歌的分段数中位数为 2（范围 1 至 9），其中 22 首合成一段。这 22 首的两种模型得分均复核为等于十五窗均分（绝对误差容限 1e-7）。总体上扩散 AUC 从均分的 0.5878 变为 0.5833，前十命中仍为 2；AR 从 0.5978 变为 0.5900，前十命中从 1 增为 2。
+
 从 `genre_model` 目录执行。需要本地十月归档权重、两期歌单快照、下载记录、可读音频及对应 MS-CLAP 缓存。文件布局参见评估脚本。主测试先生成逐曲 CSV，代表性加权再生成供 AR 对照读取的 NPZ。
 
 ```powershell
 python evaluate_outside_likes.py --playlist-id <本地喜欢歌单ID>
 python evaluate_representative_windows.py
 python compare_outside_ar_diffusion.py
+python evaluate_outside_sections.py
 python audit_outside_artists.py
 python audit_outside_window_delta.py
 python evaluate_min_snr_transfer.py
