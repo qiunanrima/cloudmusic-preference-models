@@ -6,11 +6,9 @@ from sklearn.metrics import roc_auc_score
 from check_three_section_sampling import OUT, compare_auc, outside_windows, sections
 
 
-def main():
-    with np.load(OUT / "outside_ar_diffusion_full_20261130.npz") as archive:
-        names, labels, diffusion, ar = [archive[k] for k in ("files", "new_like", "diffusion", "ar")]
+def component_windows(windows):
     rows = []
-    for x in outside_windows(names, labels):
+    for x in windows:
         v = x.astype(np.float64)
         sim = v @ v.T
         reps, lengths = sections(sim)
@@ -18,7 +16,13 @@ def main():
         middle = starts + (np.array(lengths) - 1) // 2
         fixed_reps = [i + sim[i:i+5, i:i+5].sum(axis=0).argmax() for i in (0, 5, 10)]
         rows.append(([2, 7, 12], fixed_reps, middle, reps, lengths))
-    fixed, fixed_reps, middle, reps, lengths = np.array(rows).transpose(1, 0, 2)
+    return np.array(rows).transpose(1, 0, 2)
+
+
+def main():
+    with np.load(OUT / "outside_ar_diffusion_full_20261130.npz") as archive:
+        names, labels, diffusion, ar = [archive[k] for k in ("files", "new_like", "diffusion", "ar")]
+    fixed, fixed_reps, middle, reps, lengths = component_windows(outside_windows(names, labels))
     assert np.all(lengths > 0) and np.all(lengths.sum(axis=1) == 15)
     print("songs with unequal lengths", (lengths != 5).any(axis=1).sum())
     for model, scores in (("diffusion", diffusion), ("AR", ar)):
