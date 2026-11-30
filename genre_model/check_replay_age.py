@@ -10,14 +10,14 @@ from export_128k_comparison import DIRS, OUT, ROOT, load
 from preference_knn import PreferenceModel
 
 
-def compare_audio_increment(plays, age, peak, y, groups):
+def compare_increment(plays, age, extra, y, groups, label):
     from sklearn.linear_model import Ridge
     from sklearn.model_selection import GroupKFold
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
     history = np.column_stack((np.log1p(plays), np.log(age)))
-    features = (history, np.column_stack((history, peak)))
+    features = (history, np.column_stack((history, extra)))
     predicted = np.full((len(y), 2), np.nan)
     for train, test in GroupKFold(5).split(history, groups=groups):
         assert set(groups[train]).isdisjoint(groups[test])
@@ -26,7 +26,7 @@ def compare_audio_increment(plays, age, peak, y, groups):
             model.fit(x[train], np.log1p(y[train]))
             predicted[test, j] = model.predict(x[test])
     assert np.isfinite(predicted).all()
-    for key, values in zip(("behavior", "behavior+peak"), predicted.T):
+    for key, values in zip(("behavior", label), predicted.T):
         print(key, "rho/AUC/log MAE", spearmanr(y, values).statistic,
               roc_auc_score(y > 0, values), np.abs(np.log1p(y) - values).mean())
     blocks = [np.flatnonzero(groups == g) for g in np.unique(groups)]
@@ -46,6 +46,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--first-listen", action="store_true", help="Compare both recorded time origins")
     modes.add_argument("--audio-increment", action="store_true", help="Compare grouped out-of-fold replay regressions")
+    modes.add_argument("--weekly-membership", action="store_true", help="Compare October weekly leaderboard coverage")
     args = parser.parse_args()
     liked_id = args.playlist_id
     with np.load(OUT / "archive_windows_20261130.npz") as d:
@@ -80,8 +81,22 @@ def main():
             first_before.append(first < added)
     y, g = outcome[selected], groups[selected]
     age, plays = np.array(age), np.array(plays)
+    if args.weekly_membership:
+        raw = load(tmp / "signals_all.json")
+        assert datetime.fromisoformat(raw["generatedAt"].replace("Z", "+00:00")).timestamp() * 1000 <= cutoff
+        records = {str(s["id"]): s for s in raw["songs"]}
+        weeks = [records[model.behavior[model.by_name[files[i]]]["signal_ids"][0]] for i in selected]
+        assert all(isinstance(s["inTopWeek"], bool) for s in weeks)
+        listed = np.array([s["inTopWeek"] for s in weeks])
+        counts_in_list = [s["weekPlayCount"] for s in weeks if s["inTopWeek"]]
+        print("listed counts", np.unique(counts_in_list, return_counts=True))
+        for mask in (listed, ~listed):
+            print("songs, groups, replayed, total increments", mask.sum(), len(np.unique(g[mask])),
+                  (y[mask] > 0).sum(), y[mask].sum())
+        compare_increment(plays, age, listed, y, g, "behavior+week membership")
+        return
     if args.audio_increment:
-        compare_audio_increment(plays, age, diffusion[selected].max(axis=1), y, g)
+        compare_increment(plays, age, diffusion[selected].max(axis=1), y, g, "behavior+peak")
         return
     rate = plays / age
     if args.first_listen:
