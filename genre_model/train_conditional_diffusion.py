@@ -158,7 +158,7 @@ def losses(net, clean, timesteps, noise, alpha_bar, tags, numeric, mask, absolut
 @torch.no_grad()
 def score_vectors(net, vectors, alpha_bar, device, batch_size=256,
                   timesteps=(5, 15, 30, 50), repeats=3, seed=2026, absolute=False,
-                  antithetic=False):
+                  antithetic=False, repeat_offset=0):
     """Unconditional score with shared noise across songs and paired models.
 
     Common random numbers keep the finite-sample score smooth in the input
@@ -167,10 +167,12 @@ def score_vectors(net, vectors, alpha_bar, device, batch_size=256,
     """
     if antithetic and (repeats < 2 or repeats % 2):
         raise ValueError("Antithetic sampling requires a positive even repeat count")
+    if repeat_offset < 0 or (antithetic and repeat_offset % 2):
+        raise ValueError("Repeat offset must be nonnegative and aligned to noise pairs")
     net.eval()
     result = np.zeros(len(vectors), dtype=np.float64)
     for t_value in timesteps:
-        for repeat in range(repeats):
+        for repeat in range(repeat_offset, repeat_offset + repeats):
             noise = np.random.default_rng(np.random.SeedSequence(
                 [seed, int(t_value), repeat // 2 if antithetic else repeat])).standard_normal(
                     vectors.shape[1], dtype=np.float32)
