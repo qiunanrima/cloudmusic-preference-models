@@ -56,4 +56,6 @@ if __name__ == "__main__":
         freeze()
     else:
         hits = evaluate(args.snapshot, args.digest, args.added_times, args.snapshot_ms, lock=DEST, cutoff=CUTOFF)
-        print("audio-selected minus fixed hits@50", len(hits["audio_phase_three"]) - len(hits["fixed_three"]))
+        audio, fixed = hits["audio_phase_three"], hits["fixed_three"]
+        print("shared / audio-only / fixed-only hits@50", len(audio & fixed), len(audio - fixed), len(fixed - audio))
+        print("audio-selected minus fixed hits@50", len(audio) - len(fixed))
