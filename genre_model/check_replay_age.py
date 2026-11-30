@@ -13,7 +13,9 @@ from preference_knn import PreferenceModel
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("playlist_id", help="Verified ID of the account owner's favorites playlist")
-    liked_id = parser.parse_args().playlist_id
+    parser.add_argument("--first-listen", action="store_true", help="Compare both recorded time origins")
+    args = parser.parse_args()
+    liked_id = args.playlist_id
     with np.load(OUT / "archive_windows_20261130.npz") as d:
         files, outcome, groups, diffusion = (d[k] for k in ("files", "delta", "groups", "RelativeDiff"))
     tmp = ROOT / "ncm-playback-dl/tmp"
@@ -23,6 +25,7 @@ def main():
     by_id = {str(s["id"]): s for s in signals["songs"]}
     model = PreferenceModel(DIRS["knn_preference"])
     selected, plays, age, first_before = [], [], [], []
+    listen_age, day_gap, earlier = [], [], []
     for i, name in enumerate(files):
         j = model.by_name[name]
         sid, = model.behavior[j]["signal_ids"]
@@ -35,11 +38,40 @@ def main():
         plays.append(record["playCount"])
         age.append(max(1., (cutoff - added) / 86400000))
         first = record.get("firstListenAt")
+        valid = isinstance(first, int) and 0 < first <= cutoff
+        earlier.append(valid and first < added)
+        listen_age.append(max(1., (cutoff - first) / 86400000) if valid else np.nan)
+        # Compare local calendar dates in the playlist's UTC+8 zone.
+        day_gap.append((added + 28800000) // 86400000 - (first + 28800000) // 86400000
+                       if valid else np.nan)
         if isinstance(first, int) and 0 < first <= cutoff:
             first_before.append(first < added)
     y, g = outcome[selected], groups[selected]
     age, plays = np.array(age), np.array(plays)
     rate = plays / age
+    if args.first_listen:
+        listen_age, day_gap = np.array(listen_age), np.array(day_gap)
+        known = np.isfinite(listen_age)
+        for key, mask in (("all matched", known), ("earlier timestamp", np.array(earlier)),
+                          ("earlier calendar date", day_gap > 0), ("same calendar date", day_gap == 0),
+                          ("later calendar date", day_gap < 0)):
+            if mask.sum() < 2 or len(np.unique(y[mask])) < 2:
+                print(key, mask.sum(), "insufficient outcomes")
+                continue
+            columns = [rate[mask], plays[mask] / listen_age[mask]]
+            print(key, mask.sum(), "rho", [spearmanr(y[mask], v).statistic for v in columns],
+                  "AUC", [roc_auc_score(y[mask] > 0, v) for v in columns]
+                  if len(np.unique(y[mask] > 0)) == 2 else "undefined")
+        cols = np.column_stack((y[known], rate[known], plays[known] / listen_age[known]))
+        blocks = [np.flatnonzero(g[known] == group) for group in np.unique(g[known])]
+        rng = np.random.default_rng(731)
+        boot = []
+        for _ in range(2000):
+            idx = np.concatenate([blocks[j] for j in rng.integers(len(blocks), size=len(blocks))])
+            corr = np.corrcoef(rankdata(cols[idx], axis=0).T)[0]
+            boot.append(corr[2] - corr[1])
+        print("first minus add rho interval", np.quantile(boot, [.025, .975]))
+        return
     print("included/total, replayed, groups, first listen before add / known", len(y), len(files),
           (y > 0).sum(), len(np.unique(g)), sum(first_before), len(first_before))
     for key, v in (("count", plays), ("recent add", -age), ("count per day", rate),
