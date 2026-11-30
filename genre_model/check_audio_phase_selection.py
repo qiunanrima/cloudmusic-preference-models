@@ -9,6 +9,14 @@ from check_discovery_window_cohesion import OUT, outside_windows
 from audit_outside_artists import credits
 
 
+def select_audio_phase(x):
+    """Return the shared phase and coverage matrix, using audio only."""
+    thirds = x.astype(np.float64).reshape(3, 5, -1)
+    cosines = (thirds @ thirds.transpose(0, 2, 1)).mean(axis=1)
+    phase = cosines.sum(axis=0).argmax()
+    return phase, cosines
+
+
 def shuffle_control(w, phase, labels, names=None):
     scores = np.column_stack([w[:, j::5].mean(axis=1) for j in range(5)])
     target = w.mean(axis=1)
@@ -83,9 +91,7 @@ def main(shuffle=False, by_credit=False, rerank=False):
             scores = {k: d[k].astype(np.float64) for k in keys}
         shared, free, coverage = [], [], []
         for x in outside_windows(names, liked):
-            thirds = x.astype(np.float64).reshape(3, 5, -1)
-            cosines = (thirds @ thirds.transpose(0, 2, 1)).mean(axis=1)
-            phase = cosines.sum(axis=0).argmax()
+            phase, cosines = select_audio_phase(x)
             reps = cosines.argmax(axis=1)
             shared.append(starts + phase)
             free.append(starts + reps)
