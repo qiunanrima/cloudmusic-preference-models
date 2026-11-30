@@ -30,7 +30,11 @@ def main():
     parser.add_argument("--relative", action="store_true",
                         help="Subtract nearest background-training cosine from nearest favorite cosine")
     parser.add_argument("--windows", action="store_true", help="Also compare fifteen-window pooling")
+    parser.add_argument("--five-neighbors", action="store_true",
+                        help="Audit the central-window relative score averaged over five neighbors per bank")
     args = parser.parse_args()
+    if args.five_neighbors and not args.relative:
+        parser.error("--five-neighbors requires --relative")
     refs = load(DIRS["conditional_diffusion"] / "split.json")["train"]
     paths, bank = read_vectors(default_vector_cache())
     idx = {Path(p).name: i for i, p in enumerate(paths)}
@@ -52,7 +56,8 @@ def main():
     x = audio[:, 7] if args.windows else audio
     for matrix in (x, favorites):
         np.testing.assert_allclose(np.linalg.norm(matrix, axis=1), 1., atol=1e-5)
-    cosine = (x @ favorites.T).max(axis=1)
+    personal_similarity = x @ favorites.T
+    cosine = personal_similarity.max(axis=1)
     diffusion = np.array([float(r["mse_center"]) for r in rows])
     print("refs, queries, likes", len(favorites), len(names), labels.sum())
     print("max cosine, count >= .9999", cosine.max(), (cosine >= .9999).sum())
@@ -63,10 +68,27 @@ def main():
         assert set(background).isdisjoint(names) and set(background).isdisjoint(refs)
         vectors = bank[[idx[name] for name in background]]
         np.testing.assert_allclose(np.linalg.norm(vectors, axis=1), 1., atol=1e-5)
-        nearest = (x @ vectors.T).max(axis=1)
+        background_similarity = x @ vectors.T
+        nearest = background_similarity.max(axis=1)
         print("background size, max cosine", len(background), nearest.max())
         cosine = cosine - nearest
         formula = "relative nearest cosine"
+        if args.five_neighbors:
+            sides = []
+            for side, similarities in (("favorite", personal_similarity), ("background", background_similarity)):
+                best = np.sort(similarities, axis=1)[:, -6:][:, ::-1].astype(np.float64)
+                five = best[:, :5].mean(axis=1)
+                sides.append(five)
+                # Replace the strongest match by the next available reference.
+                for k, change in ((1, best[:, 0]-best[:, 1]), (5, five-best[:, 1:6].mean(axis=1))):
+                    print(side, k, "median/p95 absolute score change", np.quantile(change, [.5, .95]))
+            score = sides[0] - sides[1]
+            order = np.lexsort((names, -score))
+            print("five-neighbor AUC", roc_auc_score(labels, score), "hits",
+                  [int(labels[order[:k]].sum()) for k in (10, 50, 100)],
+                  "median positive rank", np.median((np.argsort(order) + 1)[labels]),
+                  "difference vs nearest", *compare_auc(labels, score, cosine))
+            print("five-neighbor top50 new likes", names[order[:50]][labels[order[:50]]].tolist())
     if args.windows:
         with np.load(OUT / "outside_ar_diffusion_full_20261130.npz") as archived:
             np.testing.assert_array_equal(names, archived["files"])
