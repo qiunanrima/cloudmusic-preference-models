@@ -13,7 +13,7 @@ from check_short_replay import checked_json
 from prospective_replay_counts import LOCK, ROOT, load
 
 
-def main(playlist):
+def replay_data(playlist):
     tmp = ROOT / "ncm-playback-dl/tmp"
     old = load(tmp / "playcounts.json")
     cutoff = datetime.fromisoformat(old["updatedAt"]).timestamp() * 1000
@@ -33,6 +33,11 @@ def main(playlist):
     assert (prev >= 0).all() and (y >= 0).all()
     train = np.column_stack([np.log1p(count), np.log(age), peak])
     test = np.column_stack([np.log1p(nov), np.log(-neg_age), peak])
+    return ids, train, test, prev, y, rate
+
+
+def main(playlist):
+    _, train, test, prev, y, rate = replay_data(playlist)
     scores = {"rate": rate}
     for n in (2, 3):
         model = make_pipeline(StandardScaler(), Ridge(alpha=1))
