@@ -1,19 +1,36 @@
 """Choose a per-track systematic sampling phase using audio coverage only."""
 import argparse
+from collections import defaultdict
 import numpy as np
 from scipy.stats import rankdata
 from sklearn.metrics import roc_auc_score
 
 from check_discovery_window_cohesion import OUT, outside_windows
+from audit_outside_artists import credits
 
 
-def shuffle_control(w, phase, labels):
+def shuffle_control(w, phase, labels, names=None):
     scores = np.column_stack([w[:, j::5].mean(axis=1) for j in range(5)])
     target = w.mean(axis=1)
     errors = abs(scores-target[:, None])
     n = len(w)
-    exact = errors.mean(axis=0) @ (np.bincount(phase, minlength=5)/n)
     row = np.arange(n)
+    blocks = [row]
+    if names is not None:
+        by_credit = defaultdict(list)
+        for i, name in enumerate(names):
+            key = tuple(sorted(credits(name)))
+            if key:
+                by_credit[key].append(i)
+        blocks = [np.asarray(ids) for ids in by_credit.values() if np.unique(phase[ids]).size > 1]
+    expected = errors[row, phase].copy()
+    for ids in blocks:
+        expected[ids] = errors[ids] @ (np.bincount(phase[ids], minlength=5) / len(ids))
+    exact = expected.mean()
+    if names is not None and blocks:
+        movable = np.concatenate(blocks)
+        print("movable groups / songs / events", len(blocks), len(movable), labels[movable].sum(),
+              "movable observed / expected MAE", errors[movable, phase[movable]].mean(), expected[movable].mean())
     rng = np.random.default_rng(731)
     npos = int(labels.sum())
     def metrics(p):
@@ -22,12 +39,17 @@ def shuffle_control(w, phase, labels):
         return errors[row, p].mean(), auc
     observed = metrics(phase)
     np.testing.assert_allclose(observed[1], roc_auc_score(labels, scores[row, phase]))
-    draws = np.array([metrics(rng.permutation(phase)) for _ in range(2000)])
+    draws = []
+    for _ in range(2000):
+        shuffled = phase.copy()
+        for ids in blocks:
+            shuffled[ids] = rng.permutation(phase[ids])
+        draws.append(metrics(shuffled))
     print("actual MAE/AUC", observed, "exact shuffled MAE", exact,
           "shuffled MAE/AUC quantiles", np.quantile(draws, [.025,.5,.975], axis=0))
 
 
-def main(shuffle=False):
+def main(shuffle=False, by_credit=False):
     starts = np.array([0, 5, 10])
     for filename, keys in (("outside_ar_diffusion_full_20261130.npz", ("diffusion", "ar")),
                            ("archive_windows_20261130.npz", ("RelativeDiff", "RelativeAR"))):
@@ -56,9 +78,13 @@ def main(shuffle=False):
                 print(model, name, "MAE/AUC/hits", abs(s-full).mean(), roc_auc_score(y, s), y[top].sum())
             if shuffle:
                 shuffle_control(w, np.array(shared)[:, 0], y)
+            if by_credit:
+                shuffle_control(w, np.array(shared)[:, 0], y, names)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shuffle", action="store_true")
-    main(parser.parse_args().shuffle)
+    parser.add_argument("--by-credit", action="store_true")
+    args = parser.parse_args()
+    main(args.shuffle, args.by_credit)
