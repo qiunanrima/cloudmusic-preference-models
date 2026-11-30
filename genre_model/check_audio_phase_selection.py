@@ -49,7 +49,30 @@ def shuffle_control(w, phase, labels, names=None):
           "shuffled MAE/AUC quantiles", np.quantile(draws, [.025,.5,.975], axis=0))
 
 
-def main(shuffle=False, by_credit=False):
+def check_rerank(w, idx, names, y):
+    idx = np.asarray(idx)
+    selected = np.zeros(w.shape, dtype=bool)
+    np.put_along_axis(selected, idx, True, axis=1)
+    assert (selected.sum(axis=1) == 3).all()
+    first = np.take_along_axis(w, idx, axis=1).sum(axis=1)
+    order = np.lexsort((names, -first))
+    full = w.mean(axis=1)
+    exact = np.lexsort((names, -full))[:50]
+    ranks = np.empty_like(order)
+    ranks[order] = np.arange(1, len(order)+1)
+    print("shortlist needed for exact top50", ranks[exact].max(), "full hits", y[exact].sum())
+    for size in (50, 100, 150):
+        pool = order[:size]
+        rest = w[pool][~selected[pool]].reshape(size, 12)
+        updated = (first[pool] + rest.sum(axis=1))/15
+        np.testing.assert_allclose(updated, full[pool], rtol=0, atol=1e-12)
+        # Use canonical sums for reproducible ordering of mathematically tied scores.
+        top = pool[np.lexsort((names[pool], -full[pool]))[:50]]
+        print("pool / total windows / recovered / behavior hits", size, 3*len(w)+12*size,
+              len(set(top) & set(exact)), y[top].sum())
+
+
+def main(shuffle=False, by_credit=False, rerank=False):
     starts = np.array([0, 5, 10])
     for filename, keys in (("outside_ar_diffusion_full_20261130.npz", ("diffusion", "ar")),
                            ("archive_windows_20261130.npz", ("RelativeDiff", "RelativeAR"))):
@@ -76,6 +99,8 @@ def main(shuffle=False, by_credit=False):
                 s = np.take_along_axis(w, np.asarray(idx), axis=1).mean(axis=1)
                 top = np.lexsort((names, -s))[:50]
                 print(model, name, "MAE/AUC/hits", abs(s-full).mean(), roc_auc_score(y, s), y[top].sum())
+                if rerank:
+                    check_rerank(w, idx, names, y)
             if shuffle:
                 shuffle_control(w, np.array(shared)[:, 0], y)
             if by_credit:
@@ -86,5 +111,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shuffle", action="store_true")
     parser.add_argument("--by-credit", action="store_true")
+    parser.add_argument("--rerank", action="store_true")
     args = parser.parse_args()
-    main(args.shuffle, args.by_credit)
+    main(args.shuffle, args.by_credit, args.rerank)
