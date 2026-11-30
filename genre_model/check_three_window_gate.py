@@ -2,7 +2,7 @@
 import argparse
 
 import numpy as np
-from scipy.stats import spearmanr
+from scipy.stats import kendalltau, spearmanr
 from sklearn.metrics import roc_auc_score
 import torch
 from torch import nn
@@ -27,7 +27,7 @@ def inputs(names, cache_labels, scores):
     return tuple(torch.tensor(np.asarray(a), dtype=torch.float32) for a in (features, selected))
 
 
-def main(playlist):
+def main(playlist, compare_ranking=False):
     torch.set_num_threads(1)
     _, _, month, short, test, _ = load_windows(playlist, ("files", "RelativeDiff"))
     names = test["files"]
@@ -47,10 +47,13 @@ def main(playlist):
         top = np.lexsort((names, -pred))[:50]
         print(name, "MAE/rho/overlap", abs(pred-full).mean(), spearmanr(pred, full).statistic,
               len(ref_top.intersection(top)), "AUC/hits", [(roc_auc_score(y > 0, pred),
-              int((y[top] > 0).sum())) for y in (month, short)])
+              int((y[top] > 0).sum())) for y in (month, short)], "Kendall", kendalltau(full, pred).statistic)
 
     report("equal", test_s.mean(1).numpy())
-    for mode, seed in (("constant", 731), ("neural", 731), ("neural", 732), ("neural", 733)):
+    runs = [("constant", 731), ("neural", 731), ("neural", 732), ("neural", 733)]
+    if compare_ranking:
+        runs.extend(("pairwise", seed) for seed in (731, 732, 733))
+    for mode, seed in runs:
         torch.manual_seed(seed)
         if mode == "constant":
             gate = nn.Linear(1, 3, bias=False)
@@ -60,9 +63,17 @@ def main(playlist):
             gate = nn.Sequential(nn.Linear(x.shape[1], 8), nn.Tanh(), nn.Linear(8, 3))
             a, b = x, z
         optimizer = torch.optim.Adam(gate.parameters(), lr=.01)
+        pairs = torch.Generator().manual_seed(731)
+        target_scale = target.std()
         for _ in range(200):
             pred = (gate(a).softmax(1) * train_s).sum(1)
-            loss = ((pred - target) / target.std()).square().mean()
+            if mode == "pairwise":
+                left, right = torch.randint(len(target), (2, 8192), generator=pairs)
+                direction = (target[left] - target[right]).sign()
+                margin = direction * (pred[left] - pred[right]) / (.1 * target_scale)
+                loss = nn.functional.softplus(-margin[direction != 0]).mean()
+            else:
+                loss = ((pred - target) / target_scale).square().mean()
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
@@ -73,4 +84,6 @@ def main(playlist):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("playlist")
-    main(parser.parse_args().playlist)
+    parser.add_argument("--compare-ranking", action="store_true")
+    args = parser.parse_args()
+    main(args.playlist, args.compare_ranking)
