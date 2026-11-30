@@ -13,9 +13,7 @@ from compare_outside_cosine import compare_auc
 from msclap_audio import default_vector_cache
 
 
-def main():
-    names, labels, old, archived = october_inputs()
-    matched, centers = [], []
+def matched_windows(names):
     for i, name in enumerate(names):
         liked_file = CACHE / (name + ".npz")
         outside_file = CACHE.parent / "outside_windows_20261130" / (name + ".npy")
@@ -27,8 +25,15 @@ def main():
         else:
             continue
         assert windows.shape == (15, 1024)
+        yield i, windows
+
+
+def main():
+    names, labels, old, archived = october_inputs()
+    matched, centers = [], []
+    for i, windows in matched_windows(names):
         matched.append(i)
-        centers.append(windows[7])
+        centers.append(windows[7].copy())
     x = np.stack(centers)
     names, labels, old = names[matched], labels[matched], old[matched]
     assert len(set(names)) == len(names)
