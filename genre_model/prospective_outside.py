@@ -9,6 +9,7 @@ import numpy as np
 from sklearn.metrics import roc_auc_score
 
 from export_128k_comparison import OUT, ROOT, readrows
+from snapshot_identity import verified_basenames
 
 
 BASE = ROOT / "ncm-playback-dl/tmp/liked_files_verified_20261129.txt"
@@ -19,7 +20,7 @@ FREEZE_MS = int(datetime.fromisoformat("2026-11-30T19:48:03+08:00").timestamp() 
 
 
 def liked(path):
-    return {Path(s.strip()).name for s in path.read_text(encoding="utf-8-sig").splitlines() if s.strip()}
+    return verified_basenames(path.read_text(encoding="utf-8-sig").splitlines())
 
 
 def freeze():
