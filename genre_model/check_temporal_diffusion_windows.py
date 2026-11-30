@@ -13,7 +13,16 @@ from check_temporal_replay_ridge import replay_data
 from prospective_replay_counts import DIRS, OUT, PreferenceModel
 
 
-def main(playlist):
+def bootstrap_auc(scores, positive, weights):
+    # Each row contains song multiplicities from one paired artist resample.
+    order = np.argsort(scores)
+    starts = np.r_[0, 1 + np.flatnonzero(np.diff(scores[order]))]
+    p = np.add.reduceat(weights[:, order] * positive[order], starts, axis=1)
+    n = np.add.reduceat(weights[:, order] * ~positive[order], starts, axis=1)
+    return (p * (n.cumsum(axis=1) - 0.5 * n)).sum(axis=1) / (p.sum(axis=1) * n.sum(axis=1))
+
+
+def main(playlist, all_models=False):
     ids, train, test, prev, y, _ = replay_data(playlist)
     model = PreferenceModel(DIRS["knn_preference"])
     path = OUT / "archive_windows_20261130.npz"
@@ -27,17 +36,26 @@ def main(playlist):
         assert set(ids) == set(by_id)
         order = [by_id[sid] for sid in ids]
         np.testing.assert_array_equal(prev, archive["delta"][order])
-        windows = archive["RelativeDiff"][order]
+        names = ("KNN", "MLP", "RF", "Diff128", "Diff1024", "RelativeDiff", "AR", "RelativeAR")
+        data = {name: archive[name][order] for name in (names if all_models else ("RelativeDiff",))}
         groups = archive["groups"][order]
-    assert windows.shape == (len(ids), 15)
-    np.testing.assert_array_equal(train[:, 2], windows.max(axis=1))
+    np.testing.assert_array_equal(train[:, 2], data["RelativeDiff"].max(axis=1))
     positive = y > 0
     buckets = [np.flatnonzero(groups == g) for g in np.unique(groups)]
     rng = np.random.default_rng(731)
     draws = [np.concatenate([buckets[i] for i in rng.integers(len(buckets), size=len(buckets))])
              for _ in range(2000)]
     draws = [i for i in draws if np.unique(positive[i]).size == 2]
+    weights = np.stack([np.bincount(i, minlength=len(y)) for i in draws])
     print("groups / valid draws", len(buckets), len(draws))
+    for name, windows in data.items():
+        assert windows.shape == (len(ids), 15)
+        print(name)
+        compare(windows, train, test, prev, y, weights)
+
+
+def compare(windows, train, test, prev, y, weights):
+    positive = y > 0
     for name, feature in (("center", windows[:, 7]), ("mean", windows.mean(axis=1)),
                           ("peak", windows.max(axis=1))):
         reg = make_pipeline(StandardScaler(), Ridge(alpha=1))
@@ -46,7 +64,8 @@ def main(playlist):
         cutoff = np.sort(score)[-50]
         top = score >= cutoff
         assert top.sum() == 50
-        boot = np.array([roc_auc_score(positive[i], score[i]) for i in draws])
+        boot = bootstrap_auc(score, positive, weights)
+        np.testing.assert_allclose(boot[0], roc_auc_score(positive, score, sample_weight=weights[0]))
         if name == "center":
             center_boot, center_top = boot, top
         print(name, "rho / AUC / hits", spearmanr(y, score).statistic,
@@ -59,4 +78,6 @@ def main(playlist):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("playlist")
-    main(parser.parse_args().playlist)
+    parser.add_argument("--all-models", action="store_true")
+    args = parser.parse_args()
+    main(args.playlist, args.all_models)
