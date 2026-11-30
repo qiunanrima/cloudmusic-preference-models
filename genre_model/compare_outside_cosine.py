@@ -1,4 +1,5 @@
 """Compare nearest-favorite cosine and diffusion on the same outside candidates."""
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -10,11 +11,15 @@ from msclap_audio import default_vector_cache, read_vectors
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--relative", action="store_true",
+                        help="Subtract nearest background-training cosine from nearest favorite cosine")
+    relative = parser.parse_args().relative
     refs = load(DIRS["conditional_diffusion"] / "split.json")["train"]
     paths, bank = read_vectors(default_vector_cache())
     idx = {Path(p).name: i for i, p in enumerate(paths)}
     assert len(idx) == len(paths) and len(set(refs)) == len(refs)
-    bank = bank[[idx[name] for name in refs]]
+    favorites = bank[[idx[name] for name in refs]]
     rows = readrows(OUT / "outside_likes_full_20261130.csv")
     names = np.array([r["file"] for r in rows])
     labels = np.array([r["new_like"] == "True" for r in rows])
@@ -27,14 +32,25 @@ def main():
         else:
             centers.append(np.load(CACHE.parent / "outside_windows_20261130" / (name + ".npy"))[7])
     x = np.stack(centers)
-    for matrix in (x, bank):
+    for matrix in (x, favorites):
         np.testing.assert_allclose(np.linalg.norm(matrix, axis=1), 1., atol=1e-5)
-    cosine = (x @ bank.T).max(axis=1)
+    cosine = (x @ favorites.T).max(axis=1)
     diffusion = np.array([float(r["mse_center"]) for r in rows])
-    print("refs, queries, likes", len(bank), len(names), labels.sum())
+    print("refs, queries, likes", len(favorites), len(names), labels.sum())
     print("max cosine, count >= .9999", cosine.max(), (cosine >= .9999).sum())
+    formula = "nearest cosine"
+    if relative:
+        background = load(DIRS["diffusion_background"] / "split.json")["background_train"]
+        assert len(set(background)) == len(refs) == len(background)
+        assert set(background).isdisjoint(names) and set(background).isdisjoint(refs)
+        vectors = bank[[idx[name] for name in background]]
+        np.testing.assert_allclose(np.linalg.norm(vectors, axis=1), 1., atol=1e-5)
+        nearest = (x @ vectors.T).max(axis=1)
+        print("background size, max cosine", len(background), nearest.max())
+        cosine = cosine - nearest
+        formula = "relative nearest cosine"
     hits = []
-    for method, scores in (("nearest cosine", cosine), ("four-step", diffusion)):
+    for method, scores in ((formula, cosine), ("four-step", diffusion)):
         order = np.lexsort((names, -scores))
         ranks = np.argsort(order) + 1
         print(method, "AUC", roc_auc_score(labels, scores), "hits",
@@ -42,7 +58,7 @@ def main():
               "median positive rank", np.median(ranks[labels]))
         hits.append(set(order[:50]))
     print("top50 overlap", len(hits[0] & hits[1]), "shared hits", labels[list(hits[0] & hits[1])].sum())
-    for method, top in zip(("cosine", "four-step"), hits):
+    for method, top in zip((formula, "four-step"), hits):
         print(method, "top50 new likes", sorted(names[i] for i in top if labels[i]))
     def credits(scores):
         diff = scores[labels, None] - scores[~labels]
