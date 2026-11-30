@@ -17,6 +17,20 @@ def pooled(windows, params):
     return (windows * weights).sum(axis=1)
 
 
+def fit_weights(windows, counts):
+    x = (windows - windows.mean()) / windows.std()
+    y = np.log1p(counts)
+    y = (y - y.mean()) / y.std()
+
+    def residual(p):
+        errors = p[3] + p[4] * pooled(x, p) - y
+        return np.r_[errors / np.sqrt(len(y)), 0.1 * p[:3]]
+
+    fit = least_squares(residual, [0., 0., 0., 0., 1.], bounds=([-3]*4+[0], [3]*5))
+    assert fit.success
+    return fit.x
+
+
 def main():
     with np.load(OUT / "archive_windows_20261130.npz") as training, np.load(
             OUT / "history_audio_20261130.npz") as history, np.load(
@@ -30,18 +44,12 @@ def main():
         print("training", len(y), "range", counts[keep].min(), counts[keep].max())
         for archive, key in (("RelativeDiff", "diffusion"), ("RelativeAR", "ar")):
             windows = training[archive][keep]
-            mean, scale = windows.mean(), windows.std()
-            x = (windows - mean) / scale
-            def residual(p):
-                errors = p[3] + p[4] * pooled(x, p) - y
-                return np.r_[errors / np.sqrt(len(y)), 0.1 * p[:3]]
-            fit = least_squares(residual, [0., 0., 0., 0., 1.], bounds=([-3]*4+[0], [3]*5))
-            assert fit.success
-            print(key, "parameters", fit.x, "training rho", spearmanr(pooled(x,fit.x),y).statistic)
+            params = fit_weights(windows, counts[keep])
+            print(key, "parameters", params, "training rho", spearmanr(pooled(windows,params),y).statistic)
             labels, files = evaluation["new_like"], evaluation["files"]
             test = evaluation[key]
             assert labels.sum() == 15 and len(test) == 1846
-            for name, scores in (("mean",test.mean(axis=1)), ("adaptive",pooled(test,fit.x))):
+            for name, scores in (("mean",test.mean(axis=1)), ("adaptive",pooled(test,params))):
                 order = np.lexsort((files,-scores))
                 print(name, roc_auc_score(labels,scores), [int(labels[order[:k]].sum()) for k in (10,50,100)])
             differences = []
