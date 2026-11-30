@@ -40,6 +40,30 @@ def compare_increment(plays, age, extra, y, groups, label):
     print("conditional on OOF predictions, delta rho interval", np.quantile(boot, [.025, .975]))
 
 
+def within_group_order(y, groups, methods):
+    totals, pairs = [], []
+    for group in np.unique(groups):
+        ids = np.flatnonzero(groups == group)
+        a, b = np.triu_indices(len(ids), 1)
+        a, b = ids[a], ids[b]
+        keep = y[a] != y[b]
+        a, b = a[keep], b[keep]
+        if len(a):
+            direction = np.sign(y[a] - y[b])
+            totals.append([np.sum((1 + direction * np.sign(v[a] - v[b])) / 2)
+                           for _, v in methods])
+            pairs.append(len(a))
+    rates = np.array(totals) / np.array(pairs)[:, None]
+    print("informative groups, pairs, largest group pairs", len(pairs), sum(pairs), max(pairs))
+    print("methods", [name for name, _ in methods], "pair weighted", np.average(rates, axis=0, weights=pairs),
+          "group weighted", rates.mean(axis=0))
+    rng = np.random.default_rng(731)
+    draws = rng.integers(len(rates), size=(2000, len(rates)))
+    differences = rates[:, 2:3] - rates[:, :2]
+    print("equal group rate-minus-count/recency intervals",
+          np.quantile(differences[draws].mean(axis=1), [.025, .975], axis=0))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("playlist_id", help="Verified ID of the account owner's favorites playlist")
@@ -48,6 +72,7 @@ def main():
     modes.add_argument("--audio-increment", action="store_true", help="Compare grouped out-of-fold replay regressions")
     modes.add_argument("--weekly-membership", action="store_true", help="Compare October weekly leaderboard coverage")
     modes.add_argument("--other-recordings", action="store_true", help="Repeat history-only baselines on other verified IDs")
+    parser.add_argument("--within-groups", action="store_true", help="Also measure pair ordering within artist groups for the fixed baselines")
     args = parser.parse_args()
     liked_id = args.playlist_id
     with np.load(OUT / "archive_windows_20261130.npz") as d:
@@ -138,6 +163,8 @@ def main():
     methods = [("count", plays), ("recent add", -age), ("count per day", rate)]
     if not args.other_recordings:
         methods.append(("diffusion peak", diffusion[selected].max(axis=1)))
+    if args.within_groups:
+        within_group_order(y, g, methods)
     for key, v in methods:
         print(key, "rho, AUC", spearmanr(y, v).statistic, roc_auc_score(y > 0, v))
     cols = np.column_stack((y, plays, -age, rate))
