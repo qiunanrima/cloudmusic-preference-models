@@ -6,14 +6,19 @@ from check_holdout_cache_transfer import matched_windows
 from check_interleaved_discovery import interleave
 
 
-def main():
-    names, _, scores = discovery_scores()
+def audio_representations(names):
     centers, means = [], []
     for idx, windows in matched_windows(names):
         assert idx == len(means)
         centers.append(windows[7].copy())
         means.append(windows.mean(axis=0))
     assert len(means) == len(names)
+    return centers, means
+
+
+def main():
+    names, _, scores = discovery_scores()
+    centers, means = audio_representations(names)
     four, single, ar = [np.lexsort((names, -s)) for s in scores]
     lists = [("four", four), ("single", single), ("AR", ar),
              ("four+AR", interleave(four, ar)), ("single+AR", interleave(single, ar))]
