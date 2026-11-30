@@ -49,13 +49,13 @@ def freeze():
     print(len(songs), "candidates;", len(baseline), "baseline filenames;", hashlib.sha256(payload).hexdigest())
 
 
-def evaluate(snapshot, expected, added_times=None, snapshot_ms=None):
+def evaluate(snapshot, expected, added_times=None, snapshot_ms=None, *, lock=None, cutoff=FREEZE_MS):
     if snapshot_ms is not None:
         if added_times is None:
             raise ValueError("Snapshot time requires addition timestamps")
-        if type(snapshot_ms) is not int or not FREEZE_MS < snapshot_ms < 10**13:
+        if type(snapshot_ms) is not int or not cutoff < snapshot_ms < 10**13:
             raise ValueError("Snapshot time must follow publication and use epoch milliseconds")
-    payload = LOCK.read_bytes()
+    payload = (LOCK if lock is None else lock).read_bytes()
     if hashlib.sha256(payload).hexdigest() != expected:
         raise ValueError("Frozen scores disagree with published checksum")
     data = json.loads(payload)
@@ -74,7 +74,7 @@ def evaluate(snapshot, expected, added_times=None, snapshot_ms=None):
                 raise ValueError(f"Expected epoch milliseconds for {name!r}")
             elif snapshot_ms is not None and stamp > snapshot_ms:
                 raise ValueError(f"Addition timestamp after snapshot for {name!r}")
-            elif stamp <= FREEZE_MS:
+            elif stamp <= cutoff:
                 before.add(name)
         excluded = before | unknown
         additions -= excluded
@@ -93,6 +93,7 @@ def evaluate(snapshot, expected, added_times=None, snapshot_ms=None):
     single, four = top50_hits["single_center"], top50_hits["four_center"]
     print(f"Diffusion hits@50 shared: {len(single & four)}, single-only: {len(single - four)}, "
           f"four-only: {len(four - single)}, single minus four: {len(single) - len(four):+d}")
+    return top50_hits
 
 
 if __name__ == "__main__":
