@@ -47,7 +47,7 @@ def freeze(playlist):
     print(len(rows), hashlib.sha256(payload).hexdigest())
 
 
-def evaluate(snapshot, digest, observed_since=None):
+def evaluate(snapshot, digest, observed_since=None, baseline=None, baseline_digest=None):
     raw = LOCK.read_bytes()
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("Frozen replay checksum mismatch")
@@ -55,6 +55,17 @@ def evaluate(snapshot, digest, observed_since=None):
     later = load(snapshot)
     end = datetime.fromisoformat(later["updatedAt"])
     start_time = datetime.fromisoformat(lock["start"])
+    baseline_counts = None
+    if baseline is not None:
+        baseline_raw = baseline.read_bytes()
+        if hashlib.sha256(baseline_raw).hexdigest() != baseline_digest:
+            raise ValueError("Supplementary baseline checksum mismatch")
+        supplement = json.loads(baseline_raw.decode("utf-8-sig"))
+        baseline_end = datetime.fromisoformat(supplement["updatedAt"])
+        if not start_time < baseline_end < end:
+            raise ValueError("Supplementary baseline must precede evaluation and follow original counts")
+        baseline_counts = supplement["counts"]
+        start_time = baseline_end
     if end <= start_time:
         raise ValueError("Expected later count snapshot")
     if observed_since is not None and (observed_since.tzinfo is None or
@@ -64,6 +75,14 @@ def evaluate(snapshot, digest, observed_since=None):
     missing = decreased = 0
     stale = unknown_time = 0
     for sid, start, *other in lock["rows"]:
+        origin = start
+        if baseline_counts is not None:
+            origin = baseline_counts.get(sid, {}).get("playCount")
+            if origin is None:
+                missing += 1
+                continue
+            if type(origin) is not int or origin < start:
+                raise ValueError("Invalid supplementary baseline count")
         record = later["counts"].get(sid, {})
         count = record.get("playCount")
         if count is None:
@@ -82,9 +101,9 @@ def evaluate(snapshot, digest, observed_since=None):
                 if observed < observed_since:
                     stale += 1
                     continue
-            if count >= start:
+            if count >= origin:
                 valid.append([start, *other])
-                outcomes.append(count - start)
+                outcomes.append(count - origin)
                 continue
             decreased += 1
     y = np.array(outcomes)
@@ -105,10 +124,14 @@ if __name__ == "__main__":
     ev = subs.add_parser("evaluate")
     ev.add_argument("snapshot", type=Path)
     ev.add_argument("digest")
+    ev.add_argument("--baseline", type=Path, help="Supplementary starting counts, preserving all frozen scores")
+    ev.add_argument("--baseline-sha256", help="Published checksum for supplementary baseline")
     ev.add_argument("--observed-since", type=datetime.fromisoformat,
                     help="Inclusive minimum per-row collection time with UTC offset")
     args = parser.parse_args()
     if args.command == "freeze":
         freeze(args.playlist)
     else:
-        evaluate(args.snapshot, args.digest, args.observed_since)
+        if bool(args.baseline) != bool(args.baseline_sha256):
+            parser.error("--baseline and --baseline-sha256 must be supplied together")
+        evaluate(args.snapshot, args.digest, args.observed_since, args.baseline, args.baseline_sha256)
