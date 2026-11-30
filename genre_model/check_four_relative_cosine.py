@@ -1,4 +1,5 @@
 """Calibrate the four archived queries against the October holdout, excluding self."""
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +9,9 @@ from msclap_audio import default_vector_cache, read_vectors
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--neighbors", action="store_true", help="Remove each query's closest reference and recalibrate")
+    args = parser.parse_args()
     paths, library = read_vectors(default_vector_cache())
     index = {Path(p).name: i for i, p in enumerate(paths)}
     assert len(index) == len(paths)
@@ -33,6 +37,23 @@ def main():
         print(name, "ref exclusions", sum(liked == name), sum(bg == name), "calibration", keep.sum(),
               "fav/bg/difference", favorite[i], background[i], gain[i],
               "percentiles single/relative", percentile(favorite), percentile(gain))
+        if args.neighbors:
+            alternate = []
+            for scores, refs in zip(similarities, (liked, bg)):
+                eligible = np.flatnonzero(refs != name)
+                order = eligible[np.lexsort((refs[eligible], -scores[i, eligible]))]
+                original, replacement = order[:2]
+                after = scores[:, order[1:]].max(axis=1)
+                np.testing.assert_equal(after[i], scores[i, replacement])
+                alternate.append(after)
+                held_scores = scores[len(queries):][keep]
+                top_matches = held_scores[:, original] == held_scores[:, eligible].max(axis=1)
+                print("nearest and replacement", refs[original], scores[i, original],
+                      refs[replacement], scores[i, replacement], "holdout top matches", top_matches.sum())
+            for mode, changed in (("remove favorite", alternate[0]-background),
+                                  ("remove background", favorite-alternate[1]),
+                                  ("remove both", alternate[0]-alternate[1])):
+                print(mode, "relative score", changed[i], "percentile", percentile(changed))
 
 
 if __name__ == "__main__":
