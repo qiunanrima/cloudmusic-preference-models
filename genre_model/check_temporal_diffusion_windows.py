@@ -22,7 +22,7 @@ def bootstrap_auc(scores, positive, weights):
     return (p * (n.cumsum(axis=1) - 0.5 * n)).sum(axis=1) / (p.sum(axis=1) * n.sum(axis=1))
 
 
-def main(playlist, all_models=False):
+def load_windows(playlist, names):
     ids, train, test, prev, y, _ = replay_data(playlist)
     model = PreferenceModel(DIRS["knn_preference"])
     path = OUT / "archive_windows_20261130.npz"
@@ -36,10 +36,15 @@ def main(playlist, all_models=False):
         assert set(ids) == set(by_id)
         order = [by_id[sid] for sid in ids]
         np.testing.assert_array_equal(prev, archive["delta"][order])
-        names = ("KNN", "MLP", "RF", "Diff128", "Diff1024", "RelativeDiff", "AR", "RelativeAR")
-        data = {name: archive[name][order] for name in (names if all_models else ("RelativeDiff",))}
+        data = {name: archive[name][order] for name in names}
         groups = archive["groups"][order]
     np.testing.assert_array_equal(train[:, 2], data["RelativeDiff"].max(axis=1))
+    return train, test, prev, y, data, groups
+
+
+def main(playlist, all_models=False):
+    names = ("KNN", "MLP", "RF", "Diff128", "Diff1024", "RelativeDiff", "AR", "RelativeAR")
+    train, test, prev, y, data, groups = load_windows(playlist, names if all_models else ("RelativeDiff",))
     positive = y > 0
     buckets = [np.flatnonzero(groups == g) for g in np.unique(groups)]
     rng = np.random.default_rng(731)
@@ -49,7 +54,7 @@ def main(playlist, all_models=False):
     weights = np.stack([np.bincount(i, minlength=len(y)) for i in draws])
     print("groups / valid draws", len(buckets), len(draws))
     for name, windows in data.items():
-        assert windows.shape == (len(ids), 15)
+        assert windows.shape == (len(y), 15)
         print(name)
         compare(windows, train, test, prev, y, weights)
 
