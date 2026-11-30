@@ -29,10 +29,12 @@ def scorer(name, device):
         net.load_state_dict(c["state_dict"])
         nets.append(net)
     alpha = noise_schedule(c["steps"],device)
-    def diffusion(x, repeats=8, seed=2026, absolute=False, timesteps=(5,15,30,50), return_errors=False):
+    def diffusion(x, repeats=8, seed=2026, absolute=False, timesteps=(5,15,30,50), return_errors=False,
+                  antithetic=False):
         z = ((x-feat["mean"])/feat["std"]).astype(np.float32)
         background, personal = [score_vectors(net,z,alpha,device,repeats=repeats,seed=seed,
-                                               absolute=absolute,timesteps=timesteps) for net in reversed(nets)]
+                                               absolute=absolute,timesteps=timesteps,
+                                               antithetic=antithetic) for net in reversed(nets)]
         if return_errors:
             return personal, background
         return background - personal
