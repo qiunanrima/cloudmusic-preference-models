@@ -17,14 +17,16 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def main():
+def paired_inputs():
     model = PreferenceModel(DIRS["knn_preference"])
     config = model.config
     for key, path in (("signals", Path(config["signals_path"])), ("labels", Path(config["labels_path"])),
                       ("liked_files", ROOT / "ncm-playback-dl/tmp/liked-files.txt")):
         assert digest(path) == config[key + "_sha256"]
     cache_paths = [default_vector_cache(), *(OUT.parent / "cache").glob("library_msclap*.npz")]
-    assert any(digest(p) == config["cache_sha256"] for p in dict.fromkeys(cache_paths) if p.is_file())
+    archived_cache = next((p for p in dict.fromkeys(cache_paths)
+                           if p.is_file() and digest(p) == config["cache_sha256"]), None)
+    assert archived_cache is not None
     rows = readrows(OUT / "outside_likes_full_20261130.csv")
     assert {r["new_like"] for r in rows} == {"True", "False"}
     names = np.array([r["file"] for r in rows])
@@ -50,8 +52,13 @@ def main():
         result = model.predict_vector(query[i])
         assert np.isclose(result["raw_support"], raw[i], atol=1e-5) and result["match_score"] == score[i]
     diffusion = np.array([float(r["mse_center"]) for r in rows])
-    print("reference, unknown playback", len(reference), np.isnan(model.counts).sum())
-    print("candidates, added", len(query), labels.sum())
+    return names, labels, diffusion, score, raw, archived_cache, len(reference), np.isnan(model.counts).sum()
+
+
+def main():
+    names, labels, diffusion, score, raw, _, n_reference, unknown = paired_inputs()
+    print("reference, unknown playback", n_reference, unknown)
+    print("candidates, added", len(names), labels.sum())
     for method, values in (("knn", score), ("knn_raw", raw), ("diffusion", diffusion)):
         top = np.lexsort((names, -values))[:50]
         print(method, roc_auc_score(labels, values), labels[top].sum())
