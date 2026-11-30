@@ -26,9 +26,13 @@ python evaluate_outside_likes.py --playlist-id <本地喜欢歌单ID>
 python evaluate_representative_windows.py
 python compare_outside_ar_diffusion.py
 python evaluate_outside_sections.py
+python select_diffusion_timestep.py
+python summarize_outside_rankings.py
 python audit_outside_artists.py
 python audit_outside_window_delta.py
 python evaluate_min_snr_transfer.py
 ```
 
 除 Min-SNR 抽样实验外，各入口均支持 `--full`，按相同顺序使用全部可用对照。本表仅记录已完成的抽样测试。
+
+十种固定配置在同一候选集上的 AUC、前列命中与中位名次见[抽样排序对照表](TEST_20261130_OUTSIDE_RANKINGS.md)。
