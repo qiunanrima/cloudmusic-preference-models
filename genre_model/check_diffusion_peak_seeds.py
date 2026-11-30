@@ -4,7 +4,7 @@ from itertools import combinations
 
 import numpy as np
 import torch
-from scipy.stats import rankdata
+from scipy.stats import hypergeom, rankdata
 
 from benchmark_window_rerank import scorer
 from check_holdout_cache_transfer import matched_windows
@@ -41,11 +41,20 @@ def main():
         print("margin threshold", median, "stable / stratum",stable[mask].sum(),mask.sum())
     if transfer:
         order = np.argsort(-scores[2026], axis=1, kind="stable")
+        totals = {}
         for name, give_two in (("one", np.zeros(len(names), dtype=bool)),
                                ("adaptive", margin<=median), ("two", np.ones(len(names), dtype=bool))):
             covered = [(order[:,0]==peaks[seed]) | (give_two & (order[:,1]==peaks[seed])) for seed in (2027,2028)]
+            totals[name] = int((covered[0]&covered[1]).sum())
             print(name, "mean list size", 1+give_two.mean(), "coverage counts", [c.sum() for c in covered],
                   "both", (covered[0]&covered[1]).sum())
+        # An extra slot changes both-seed coverage only on recoverable tracks.
+        extras = int((margin <= median).sum())
+        recoverable = totals["two"] - totals["one"]
+        null = hypergeom(len(names), recoverable, extras)
+        print("uniform allocation, expected coverage", totals["one"] + null.mean(),
+              "central 95% allocation range", totals["one"] + null.ppf([.025,.975]),
+              "recovered by margin / recoverable", totals["adaptive"]-totals["one"], recoverable)
 
 
 if __name__ == "__main__":
