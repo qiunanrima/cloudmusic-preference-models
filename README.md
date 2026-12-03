@@ -1,5 +1,20 @@
 # CloudMusic Preference Models
 
+## 论文来源与项目用法
+
+本项目根据一位听者的收藏，为歌单外候选歌曲生成试听排名。以下列出课程论文引用的六篇文献，以及各自对应的实现、实验或研究背景。
+
+| 文献 | 在本项目中的作用 |
+| --- | --- |
+| [Elizalde 等，Natural Language Supervision for General-Purpose Audio Representations，2023](https://arxiv.org/abs/2309.05767) | 实际使用预训练的 MS-CLAP 音频编码器，把歌曲片段转换为 1024 维向量，供近邻和扩散评分共用。 |
+| [Li 等，Your Diffusion Model is Secretly a Zero-Shot Classifier，ICCV 2023](https://arxiv.org/abs/2303.16203) | 项目已有“背景误差减个人误差”的评分。借鉴论文后，固定两个模型和配对噪声，比较平均绝对误差与均方误差对排名的影响。 |
+| [Hang 等，Efficient Diffusion Training via Min-SNR Weighting Strategy，ICCV 2023](https://openaccess.thecvf.com/content/ICCV2023/html/Hang_Efficient_Diffusion_Training_via_Min-SNR_Weighting_Strategy_ICCV_2023_paper.html) | 实际用于个人与背景模型的短程续训。十五窗 AUC 相对等权续训提高 0.0019，配对区间跨零，默认评分保留原权重。 |
+| [Wang 等，Diffusion Recommender Model，SIGIR 2023](https://arxiv.org/abs/2304.04971) | 扩散推荐的相关工作。DiffRec 对用户与物品的交互表示去噪，本项目对音频向量去噪，让缺少个人播放记录的新歌也能参与排序。 |
+| [van den Oord 等，Deep Content-Based Music Recommendation，2013](https://proceedings.neurips.cc/paper/2013/hash/b3ba8f1bee1238a2f37603d90b58898d-Abstract.html) | 用音频内容处理新歌冷启动的研究背景。本项目以单个听者的收藏为参照。 |
+| [Bekker 与 Davis，Learning from Positive and Unlabeled Data: A Survey，2020](https://link.springer.com/article/10.1007/s10994-020-05877-5) | 说明评估中的标签含义：收藏是已观察到的正样本，歌单外歌曲保留为未标记。 |
+
+实现入口：[音频编码](genre_model/msclap_audio.py) · [加权近邻](genre_model/preference_knn.py) · [扩散误差对照](genre_model/compare_diffusion_errors.py) · [Min-SNR 续训](genre_model/evaluate_min_snr_transfer.py)。
+
 [前瞻盲听片段评分冻结与后续并列反馈评估](genre_model/TEST_20261203_PROSPECTIVE_BLIND_CLIP_SCORING.md) 使用既有 60 首匿名数值样本拟合私有固定模型；评分输入仅含未标注 ABC 向量，时间戳预测在反馈前不可覆盖。
 
 [2026-12-03 盲听 LOSO 首选评估](genre_model/TEST_20261203_BLIND_TOP_CHOICE.md) 在既有 60 首数值样本上比较学习模型、扩散与逐歌随机基线，报告偏序极大集、配对差值、弃权及唯一最优的部分识别界限。
