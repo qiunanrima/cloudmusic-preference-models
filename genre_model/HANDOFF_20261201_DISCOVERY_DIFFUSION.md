@@ -22,3 +22,27 @@
 ## 尚待的预定终点
 
 歌单外冻结榜单的真实期末比较仍待 **2026-12-31 或之后首份可核验快照**；须沿用已冻结名单和原入单时间口径，不以本次中期结果替代或改榜。[原冻结与回放协议](TEST_20261130_PROSPECTIVE_FREEZE.md) · [KNN 补充比较](TEST_20261201_PROSPECTIVE_KNN.md) · [逐曲三窗补充比较](TEST_20261201_PROSPECTIVE_AUDIO_PHASE.md) · [重听期末协议](TEST_20261201_REPLAY_FORECAST_FREEZE.md)
+
+### 期末评估命令
+
+完整采集与私有输入导出步骤见[终点桥接](TEST_20261201_ENDPOINT_BRIDGE.md)。以下命令在本地 `F:\CloudMusic\genre_model` 执行；`$endpoint` 指桥接导出的私有目录，`$counts` 指核验后的期末计数快照。`$py` 指向 genre 环境。评估时间下界按预定期末窗口设置；如窗口起点调整，应同步使用实际起点。
+
+```powershell
+$names = Join-Path $endpoint 'filenames.txt'
+$times = Join-Path $endpoint 'added_times.json'
+$endMs = [long](Get-Content -Raw (Join-Path $endpoint 'snapshot_ms.txt'))
+$orig = 'b1f854e5bd42c75c52f3e2bed84ea1f83d7659c5b0c45d19312168d884dc392d'
+$knn = '581db3f1f74c2acab9574da57568442cb242045984f8a96283c730b4a5bc9875'
+$phase = '4e56a65d5114cb347d90f6dc4fcc8335649a6fdf924bd8831294f1b73908ffa1'
+$aliasHash = '13401ea619552d780dc906b4e8ec322c25691a729af1a8d03459f2627cf3dc1a'
+& $py prospective_outside.py evaluate $names $orig --added-times $times --snapshot-ms $endMs
+& $py prospective_knn.py evaluate $names $knn $times $endMs
+& $py prospective_audio_phase.py evaluate $names $phase $times $endMs
+& $py check_frozen_alias_bounds.py evaluate $aliasHash $names $times $endMs
+
+$replayHash = '0824345d7a94b0aab7fa63f865fe64d74ff5ce2b1ee8c4db58c064d9c655bbf9'
+$startHash = '2f1b6be09198e3edc8a6e8063136a7ab043b5e91f2423ea5f7a446c1f04ef1d2'
+$since = '2026-12-31T00:00:00+08:00'
+& $py prospective_replay_counts.py evaluate $counts $replayHash --observed-since $since
+& $py prospective_replay_counts.py evaluate $counts $replayHash --observed-since $since --baseline ../ncm-playback-dl/tmp/replay_counts_20261201.json --baseline-sha256 $startHash
+```
