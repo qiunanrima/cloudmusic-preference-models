@@ -1,5 +1,7 @@
 # CloudMusic Preference Models
 
+[2026-12-03 盲听 LOSO 首选评估](genre_model/TEST_20261203_BLIND_TOP_CHOICE.md) 在既有 60 首数值样本上比较学习模型、扩散与逐歌随机基线，报告偏序极大集、配对差值、弃权及唯一最优的部分识别界限。
+
 [2026-12-01 技术交接与复核](genre_model/TEST_20261201_ITERATION_HANDOFF.md) 汇总中央窗到十五窗的算法变化、歌单外 AUC、试听命令和下期冻结评估。
 
 [2026-11-29 分块采样与重听排序实验归档](genre_model/EXPERIMENT_20261129.md) 收录分块前后指标、神经网络与固定公式对照、四曲核查和测试入口。
