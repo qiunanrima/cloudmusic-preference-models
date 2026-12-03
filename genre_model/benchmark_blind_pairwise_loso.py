@@ -87,8 +87,13 @@ def validate_numeric_inputs(song_group, clip_vectors, pair_endpoints, baseline_s
 
 
 def make_symmetric_training_data(song_group, clip_vectors, pair_endpoints, heldout_group):
-    """Build sign-symmetric rows; every source song has total weight exactly 1."""
-    selected = pair_endpoints[song_group[pair_endpoints[:, 0]] != heldout_group]
+    """Build sign-symmetric rows; every source song has total weight exactly 1.
+
+    Passing ``None`` includes every source song, for the prospective full-data
+    fit. An integer retains the original leave-one-source-song-out behavior.
+    """
+    selected = (pair_endpoints if heldout_group is None else
+                pair_endpoints[song_group[pair_endpoints[:, 0]] != heldout_group])
     if not len(selected):
         raise Invalid("no training pairs remain")
     differences = np.stack([

@@ -1,5 +1,7 @@
 # CloudMusic Preference Models
 
+[前瞻盲听片段评分冻结与后续并列反馈评估](genre_model/TEST_20261203_PROSPECTIVE_BLIND_CLIP_SCORING.md) 使用既有 60 首匿名数值样本拟合私有固定模型；评分输入仅含未标注 ABC 向量，时间戳预测在反馈前不可覆盖。
+
 [2026-12-03 盲听 LOSO 首选评估](genre_model/TEST_20261203_BLIND_TOP_CHOICE.md) 在既有 60 首数值样本上比较学习模型、扩散与逐歌随机基线，报告偏序极大集、配对差值、弃权及唯一最优的部分识别界限。
 
 [2026-12-01 技术交接与复核](genre_model/TEST_20261201_ITERATION_HANDOFF.md) 汇总中央窗到十五窗的算法变化、歌单外 AUC、试听命令和下期冻结评估。
